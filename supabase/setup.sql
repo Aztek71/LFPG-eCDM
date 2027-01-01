@@ -1,4 +1,4 @@
--- LFPG Sol : sessions partagées. À exécuter une fois dans Supabase > SQL Editor.
+-- LFPG eCDM : sessions partagées. À exécuter une fois dans Supabase > SQL Editor.
 create table if not exists public.sessions(code text primary key, expires timestamptz not null default now() + interval '24 hours', rev bigint not null default 0);
 create table if not exists public.vols(code text not null references public.sessions(code) on delete cascade, id text not null, data jsonb not null, rev bigint not null, primary key(code,id));
 -- Aucun accès direct aux tables : tout passe par les deux fonctions ci-dessous
