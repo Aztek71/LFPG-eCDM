@@ -1,0 +1,263 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LFPG Sol : départs IVAO</title>
+<style>
+:root{--bg:#dfe5e8;--card:#fff;--ink:#14232d;--mut:#566975;--line:#b9c6cd;--acc:#005f86;--ok:#cdeccf;--warn:#ffe39a;--bad:#ffc4bd;color-scheme:light}
+:root[data-theme=dark]{--bg:#0e181f;--card:#17252e;--ink:#e3edf1;--mut:#93a9b4;--line:#304450;--acc:#63c3ea;--ok:#1d4a2c;--warn:#5c4a10;--bad:#69251f;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;padding:10px;background:var(--bg);color:var(--ink);font:14px Bahnschrift,"Roboto Condensed","Segoe UI",sans-serif}
+header,.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}h1{font-size:18px;margin:0 auto 0 0}h2{font-size:15px;margin:14px 0 6px}
+#clock{font-size:28px;font-variant-numeric:tabular-nums}
+input,select,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:3px;padding:3px 6px}button{cursor:pointer}button:hover{border-color:var(--acc)}
+.wrap{overflow-x:auto;background:var(--card);border:1px solid var(--line)}table{border-collapse:collapse;width:100%;white-space:nowrap;font-variant-numeric:tabular-nums}
+th,td{padding:4px 5px;border-bottom:1px solid var(--line);text-align:left}th{color:var(--mut);font-weight:normal}
+td:first-child,th:first-child{position:sticky;left:0;background:var(--card);border-right:4px solid var(--acc);z-index:1}
+td input{width:56px}input.auto{font-style:italic;border-style:dashed}[title]{cursor:help}th[title]{text-decoration:underline dotted}button[title]{cursor:pointer}td input.w{width:130px}.ok{background:var(--ok)}.warn{background:var(--warn)}.bad{background:var(--bad)}tr.done{opacity:.55}small{color:var(--mut)}
+#err{background:var(--bad);padding:8px;margin-bottom:8px}pre{overflow:auto;background:var(--card);padding:8px}
+.lane{display:grid;grid-template-columns:40px repeat(60,minmax(13px,1fr));min-width:850px;border-bottom:1px solid var(--line)}.lane div{min-height:54px;border-left:1px solid var(--line);font-size:11px}
+.lane span{display:block;writing-mode:vertical-rl;padding:2px 0}.lane span.ct{outline:2px solid var(--acc);outline-offset:-2px}.axis div{min-height:0;border:0}
+pre{white-space:pre-wrap}#strips{display:none}
+@media print{body{background:#fff;color:#000;padding:0}body>*{display:none!important}body>#strips{display:block!important}
+.strip{border:1.5px solid #000;padding:6px;margin-bottom:6px;break-inside:avoid;font-size:12px}.strip div{display:flex;gap:14px;flex-wrap:wrap;margin:3px 0}.strip b{font-size:17px}}
+#stats{display:flex;flex-wrap:wrap;gap:18px}#stats b{display:block;font-size:22px}
+</style></head><body>
+<header><h1>LFPG Sol : départs</h1><span id="net"></span><span id="clock"></span><button id="dark">Mode sombre</button></header>
+<div id="err" hidden></div>
+<div class="bar"><b>Session partagée</b><button id="sNew">Créer une session</button><input id="sCode" placeholder="Code de session" size="20" maxlength="16"><button id="sJoin">Rejoindre</button><button id="sLeave" hidden>Quitter</button><span id="sInfo">Mode local</span></div>
+<div class="bar">
+<label>Source <select id="src"><option value="direct">IVAO direct</option><option value="proxy">Proxy local</option></select></label><button id="refresh">Actualiser</button>
+<label>Config <select id="config"><option value="O">Ouest</option><option value="E">Est</option></select></label>
+<label>Piste <select id="filter"></select></label>
+<label>EXOT par défaut <input id="exot" type="number" min="0" max="60" style="width:56px"></label>
+<label>Écart mini TTOT (s) <input id="gap" type="number" min="0" step="10" style="width:64px"></label>
+<button id="sound" title="Bip à TSAT proche, TSAT dépassé et CTOT intenable">Son : coupé</button><button id="print">Imprimer les strips</button><button id="diag" title="Vérifie les champs du flux réel et télécharge un rapport">Diagnostic du flux</button><button id="hist" title="Tous les vols enregistrés, même après remise à zéro">Exporter l’historique</button><button id="wipe">Effacer l’historique</button><button id="csv">Exporter CSV</button><button id="reset">Remise à zéro</button><span id="confirm" hidden>Effacer le tableau (et quitter la session partagée) ? <button id="yes">Effacer</button> <button id="no">Annuler</button></span>
+</div>
+<div class="bar" id="wx"></div><pre id="report" hidden></pre>
+<div class="bar"><input id="nCs" placeholder="Indicatif"><input id="nType" placeholder="Type" size="6"><input id="nDest" placeholder="Dest." size="5"><input id="nEobt" placeholder="EOBT HHMM" size="10"><button id="add">Ajouter un vol</button></div>
+<div class="wrap"><table><thead><tr id="head"></tr></thead><tbody id="rows"></tbody></table></div>
+<h2>Séquence piste, 60 minutes</h2><small>Contour : vol avec <abbr title="Calculated Take-Off Time : créneau de décollage imposé">CTOT</abbr>. Rouge : écart de TTOT insuffisant.</small><div class="wrap" id="frise"></div><div id="conf"></div>
+<h2>Bilan de session</h2><div id="stats"></div>
+<details><summary>Proxy local (si l’appel direct est bloqué)</summary><p>Enregistrez ce code dans <code>proxy.py</code>, lancez <code>python proxy.py</code>, puis choisissez « Proxy local ».</p><pre id="proxy">import time, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+URL = "https://api.ivao.aero/v2/tracker/whazzup"
+cache = [0, b""]
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        try:
+            if time.time() - cache[0] >= 15:
+                cache[0] = time.time()
+                req = urllib.request.Request(URL, headers={"User-Agent": "lfpg-sol"})
+                cache[1] = urllib.request.urlopen(req, timeout=10).read()
+            code = 200 if cache[1] else 502
+        except Exception as e:
+            print(e); cache[1] = b""; code = 502
+        self.send_response(code)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(cache[1])
+ThreadingHTTPServer(("127.0.0.1", 8777), H).serve_forever()</pre></details><small>Postes : © contributeurs OpenStreetMap.</small>
+<div id="strips"></div>
+<script id="core">
+const M=60000,DAY=864e5,hm=t=>t==null?'':new Date(t).toISOString().slice(11,16);
+// HH:MM ou HHMM -> instant UTC le plus proche de "now" (gère minuit)
+function parseT(s,now){const m=/^(\d{1,2})[:hH]?(\d\d)$/.exec(String(s).trim());if(!m||m[1]>23||m[2]>59)return null;let t=Math.floor(now/DAY)*DAY+(+m[1]*60+ +m[2])*M;if(t-now>DAY/2)t-=DAY;if(now-t>DAY/2)t+=DAY;return t}
+function calc(f,defExot){const eobt=f.m.eobt??f.eobt,tobt=f.m.tobt??eobt,ctot=f.m.ctot??null,exot=f.m.exot??defExot;
+ const tsat=tobt==null?null:ctot==null?tobt:Math.max(tobt,ctot-exot*M);
+ return{eobt,tobt,ctot,exot,tsat,ttot:tsat==null?null:tsat+exot*M,bad:ctot!=null&&tobt!=null&&tobt+exot*M>ctot+10*M}}
+function alertOf(c,f,now){if(c.tsat==null||f.m.asat||f.m.aobt||f.m.atot)return'';return now>c.tsat+5*M?'late':now>=c.tsat-5*M?'near':''}
+const CATS={A:'A388 A124',B:'A332 A333 A338 A339 A342 A343 A345 A346 A359 A35K B744 B748 B772 B773 B77L B77W B788 B789 B78X',C:'A306 A30B A310 B762 B763 B764 MD11',D:'A318 A319 A320 A321 A19N A20N A21N B736 B737 B738 B739 B37M B38M B39M B752 B753',E:'E170 E75L E75S E190 E195 E290 E295 AT72 AT75 AT76 CRJ7 CRJ9 CRJX DH8D BCS1 BCS3 SU95',F:'AT43 AT45 CRJ2 E135 E145 C172 C208 PC12 TBM9 BE20 C25C'};
+function recat(type,wtc){for(const k in CATS)if(CATS[k].split(' ').includes(type))return k;const d={J:'A',H:'B',M:'D',L:'F'}[wtc];return d?d+'?':'?'}
+const SEP={A:{B:100,C:120,D:140,E:160,F:180},B:{D:100,E:120,F:140},C:{D:80,E:100,F:120},D:{F:120},E:{F:100}};
+const minSep=(a,b,base)=>Math.max(base,SEP[a[0]]?.[b[0]]||0);
+function conflicts(list,base){const out=[],by={};list.forEach(x=>(by[x.rwy]??=[]).push(x));for(const l of Object.values(by)){l.sort((a,b)=>a.t-b.t);for(let i=0;i<l.length;i++)for(let j=i+1;j<l.length;j++){const need=minSep(l[i].cat,l[j].cat,base),got=(l[j].t-l[i].t)/1000;if(got<need)out.push({a:l[i],b:l[j],need,got})}}return out}
+const NM=(a,b,c,d)=>{const r=Math.PI/180,x=(d-b)*r*Math.cos((a+c)*r/2),y=(c-a)*r;return Math.hypot(x,y)*3440.065};
+const atCDG=t=>!!t&&t.onGround===true&&NM(49.0097,2.5479,t.latitude,t.longitude)<=4;
+// Poste = repère OSM le plus proche (40 m max) d'un avion immobile
+function standsFrom(j){const out=[];for(const e of j.elements||[]){const ref=e.tags?.ref;if(!ref)continue;
+ const g=e.geometry?[e.geometry[0],e.geometry.at(-1)]:[e];for(const q of g)if(q.lat!=null)out.push([ref,q.lat,q.lon])}return out}
+function gates(flights,stands){for(const f of flights){if(!f.pos||f.gate||f.m.aobt)continue;let best=null,d=40;
+ for(const[ref,a,b]of stands){const x=NM(f.pos[0],f.pos[1],a,b)*1852;if(x<d){d=x;best=ref}}if(best)f.gate=best}}
+// ATIS des stations LFPG : lettre, QNH, vent
+function parseWx(text){const q=/\bQ(\d{4})\b|QNH\D{0,4}(\d{3,4})/.exec(text),w=/\b(\d{3}|VRB)(\d{2,3})(?:G\d+)?KT\b/.exec(text);
+ const dir=w&&w[1]!=='VRB'?+w[1]:null,kt=w?+w[2]:null;
+ return{qnh:q?q[1]||q[2]:'',wind:w?w[0]:'',config:!w?'':dir==null||kt<=5?'O':(Math.cos((dir-265)*Math.PI/180)*kt>=-5?'O':'E')}}
+function atisFrom(json){const a=(json?.clients?.atcs||[]).filter(x=>x.callsign?.startsWith('LFPG')&&x.atis?.lines?.length);
+ const s=a.find(x=>/ATIS/.test(x.callsign))||a.find(x=>/TWR/.test(x.callsign))||a[0];if(!s)return null;const text=s.atis.lines.join(' ');
+ return{...parseWx(text),rev:s.atis.revision||'',src:s.callsign,text}}
+// Propositions AOBT / ATOT d'après la position ; rien n'est validé sans clic
+function detect(f,t,time){f.prop??={};if(!t)return;
+ if(t.onGround){f.seenGround=true;if(!f.park&&t.groundSpeed===0&&!f.m.aobt)f.park=[t.latitude,t.longitude];
+  else if(f.park&&!f.m.aobt&&!f.prop.aobt&&t.groundSpeed>0&&NM(...f.park,t.latitude,t.longitude)*1852>25)f.prop.aobt=time}
+ else if(f.seenGround&&!f.m.atot&&!f.prop.atot)f.prop.atot=time}
+// Données partagées : non fiables, on ne garde que des champs au format attendu
+const num=v=>Number.isFinite(v)&&v>0&&v<4e12,txt=n=>v=>typeof v==='string'&&v.length<=n,is=re=>v=>typeof v==='string'&&re.test(v),bool=v=>typeof v==='boolean';
+const RULES={eobt:num,tobt:num,ctot:num,asrt:num,asat:num,aobt:num,atot:num,tsatRef:num,exot:v=>Number.isFinite(v)&&v>=0&&v<=90,gap:v=>Number.isFinite(v)&&v>=0&&v<=600,
+ cat:is(/^[A-F]$/),rwy:is(/^\d\d[LRC]?$/),code:is(/^[PSCTWX]$/),config:is(/^[OE]$/),stand:txt(8),sid:txt(12),note:txt(120),out:bool};
+const BASE={cs:txt(12),type:txt(6),wtc:txt(2),dest:txt(6),route:txt(1500),squawk:is(/^\d{0,4}$/),eobt:num,apiId:num};
+const clean=(o,rules)=>Object.fromEntries(Object.entries(o||{}).filter(([k,v])=>Object.hasOwn(rules,k)&&rules[k](v)));
+function diff(now,ref){const d={};for(const k of new Set([...Object.keys(now),...Object.keys(ref)]))if(now[k]!==ref[k])d[k]=now[k]??null;return d}
+function merge(flights,json,now){const list=json?.clients?.pilots;if(!Array.isArray(list))throw Error('Structure inattendue : clients.pilots absent');
+ const seen=new Set();
+ for(const p of list){const fp=p.flightPlan,t=p.lastTrack;if(fp?.departureId!=='LFPG'||!p.callsign)continue;
+  let f=flights.find(x=>x.apiId===p.id)||flights.find(x=>x.cs===p.callsign&&!x.m.atot);
+  if(!f){if(!atCDG(t))continue;f={id:'i'+p.id,cs:p.callsign,m:{}};flights.push(f)}
+  seen.add(f.id);const s=fp.departureTime;
+  if(Number.isFinite(s)&&s!==f.depSec){f.depSec=s;f.eobt=parseT(hm((s%86400)*1000),now)}
+  f.apiId=p.id;f.type=fp.aircraft?.icaoCode||fp.aircraftId||'';f.wtc=fp.aircraft?.wakeTurbulence||'';f.dest=fp.arrivalId||'';f.route=fp.route||'';
+  f.squawk=t?.transponder==null?'':String(t.transponder).padStart(4,'0');f.air=t?.onGround===false;f.pos=atCDG(t)&&t.groundSpeed===0?[t.latitude,t.longitude]:null;f.gone=false;f.moving=t?.onGround===true&&t.groundSpeed>0;detect(f,t,Date.parse(t?.timestamp)||now)}
+ for(const f of flights)if(f.apiId&&!seen.has(f.id))f.gone=true;
+ return flights}
+</script>
+<script>
+// À remplir pour activer les sessions (Supabase > Project Settings > API). Clé publique uniquement.
+const SUPA={url:'',key:'sb_publishable_4V72p00BMvWtoBQ-7g_Fmw_XDajwgf-'};
+const $=i=>document.getElementById(i),KEY='lfpg-sol-v1',URLS={direct:'https://api.ivao.aero/v2/tracker/whazzup',proxy:'http://localhost:8777/whazzup'};
+let S={flights:[],deleted:[],exot:15,gap:60,config:'O',src:'direct',dark:false,last:0};
+try{Object.assign(S,JSON.parse(localStorage.getItem(KEY))||{})}catch{}
+// Historique durable (IndexedDB) : conservé après remise à zéro
+const db=new Promise((ok,no)=>{const q=indexedDB.open('lfpg-sol',1);q.onupgradeneeded=()=>q.result.createObjectStore('vols',{keyPath:'id'});q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});db.catch(()=>{});
+const store=async mode=>(await db).transaction('vols',mode).objectStore('vols');
+async function archive(){try{const s=await store('readwrite');S.flights.forEach(f=>s.put({...f,exotDef:S.exot}))}catch{}}
+const save=()=>{archive();try{localStorage.setItem(KEY,JSON.stringify(S))}catch{showErr('Sauvegarde locale impossible dans ce navigateur.')}};
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+function showErr(t){$('err').hidden=!t;$('err').textContent=t||''}
+const RW={O:['26R','27L','26L','27R'],E:['08L','09R','08R','09L']},CODES={'':'',P:'Pilote pas prêt',S:'Séquence piste',C:'Créneau CTOT',T:'Trafic au sol',W:'Météo / dégivrage',X:'Technique / déconnexion'};
+const opts=(o,v)=>o.map(([k,l])=>`<option value="${k}"${k===v?' selected':''}>${l}</option>`).join('');
+const catOf=f=>f.m.cat||recat(f.type,f.wtc);
+const status=f=>f.m.atot?'Parti':f.air?'En vol, ATOT à saisir':f.gone?'Absent du flux':f.m.out?'Retiré':f.m.aobt?'Repoussage / roulage':f.moving?'En mouvement, AOBT à saisir':f.m.asat?'Approuvé':f.m.asrt?'Demandé':'Au poste';
+const TIP={'Type / cat':'Type avion et catégorie de turbulence RECAT-EU (A = super lourd, F = léger)',Poste:'Poste de stationnement. En italique : déduit de la position, à vérifier','Piste / SID':'SID : Standard Instrument Departure, procédure de départ',
+EOBT:'Estimated Off-Block Time : heure de départ bloc prévue au plan de vol',TOBT:'Target Off-Block Time : heure à laquelle le pilote sera prêt',CTOT:'Calculated Take-Off Time : créneau de décollage imposé','Fenêtre':'Décollage accepté de CTOT -5 à +10 min',EXOT:'Estimated Taxi-Out Time : durée de roulage estimée (min)',
+TSAT:'Target Start-up Approval Time : heure prévue de mise en route',TTOT:'Target Take-Off Time : TSAT + EXOT',ASRT:'Actual Start-up Request Time : demande de mise en route',ASAT:'Actual Start-up Approval Time : mise en route approuvée',AOBT:'Actual Off-Block Time : départ réel du poste',ATOT:'Actual Take-Off Time : décollage réel'};
+$('head').innerHTML=['Indicatif','Type / cat','Poste','Piste / SID','EOBT','TOBT','CTOT','Fenêtre','EXOT','TSAT','TTOT','ASRT','ASAT','AOBT','ATOT','Statut','Remarques'].map(x=>`<th${TIP[x]?` title="${TIP[x]}"`:''}>${x}</th>`).join('');
+function row(f,now){const c=calc(f,S.exot),a=alertOf(c,f,now);
+ const inp=(k,v,ph='',cl='')=>`<input class="${cl}" data-k="${k}" value="${esc(v)}" placeholder="${esc(ph)}" aria-label="${k} ${esc(f.cs)}">`;
+ const stamp=k=>f.m[k]?inp(k,hm(f.m[k])):f.prop?.[k]>0?`<button class="warn" data-accept="${k}" title="Détecté d'après la position : cliquer pour confirmer">${hm(f.prop[k])} ?</button> <button data-reject="${k}" title="Ignorer cette détection">×</button>`:`<button data-stamp="${k}" title="${TIP[k.toUpperCase()]} (cliquer pour horodater)">${k.toUpperCase()}</button>`;
+ const rw=[...new Set([...RW[S.config],f.m.rwy||''])].filter(Boolean);
+ return`<tr data-id="${esc(f.id)}" class="${f.m.atot?'done':''}"><td><b>${esc(f.cs)}</b><br><small>${esc(f.dest)} ${esc(f.squawk)}</small></td>
+<td>${esc(f.type)}<br><select data-k="cat" aria-label="catégorie">${opts([['',recat(f.type,f.wtc)],...'ABCDEF'.split('').map(x=>[x,x])],f.m.cat||'')}</select></td>
+<td>${inp('stand',f.m.stand??f.gate,'',f.m.stand==null&&f.gate?'auto':'')}</td><td><select data-k="rwy">${opts([['','Piste'],...rw.map(r=>[r,r])],f.m.rwy||'')}</select><br>${inp('sid',f.m.sid,'SID')}</td>
+<td>${inp('eobt',hm(c.eobt))}</td><td>${inp('tobt',hm(f.m.tobt),hm(c.tobt))}</td><td class="${c.bad?'bad':''}">${inp('ctot',hm(c.ctot))}${c.bad?'<br><small>Intenable : nouveau CTOT</small>':''}</td>
+<td>${c.ctot?hm(c.ctot-5*M)+' à '+hm(c.ctot+10*M):''}</td><td>${inp('exot',f.m.exot,S.exot)}</td>
+<td class="${a==='late'?'bad':a?'warn':''}"><b>${hm(c.tsat)}</b>${a==='late'?'<br><small>Dépassé</small>':a?'<br><small>Proche</small>':''}</td><td>${hm(c.ttot)}</td>
+<td>${stamp('asrt')}</td><td>${stamp('asat')}</td><td>${stamp('aobt')}</td><td>${stamp('atot')}</td>
+<td>${status(f)}<br>${f.m.aobt?'':`<button data-out>${f.m.out?'Réintégrer':'Retirer'}</button>`} <button data-del title="Supprimer ce vol">${delId===f.id?'Confirmer':'×'}</button></td>
+<td><select data-k="code" aria-label="code retard">${opts(Object.entries(CODES).map(([k,l])=>[k,k?k+' '+l:'Code retard']),f.m.code||'')}</select><br>${inp('note',f.m.note,'Note','w')}<br><small title="${esc(f.route)}">${esc(f.route.slice(0,28))}</small></td></tr>`}
+let shown='',down=false,delId=null;addEventListener('pointerdown',()=>down=true);for(const e of['pointerup','pointercancel','blur'])addEventListener(e,()=>down=false);
+let focused=0;addEventListener('focusin',()=>focused=Date.now());
+const later=()=>down?setTimeout(later,60):render(true);
+function render(force){const now=Date.now(),ae=document.activeElement,inRows=$('rows').contains(ae);
+ $('clock').textContent=new Date(now).toISOString().slice(11,19)+' Z';
+ const used=[...new Set([...RW[S.config],...S.flights.map(f=>f.m.rwy).filter(Boolean)])],sel=$('filter').value;
+ if(document.activeElement!==$('filter'))$('filter').innerHTML=opts([['','Toutes'],...used.map(r=>[r,r])],sel);
+ const flt=f=>!$('filter').value||f.m.rwy===$('filter').value,key=f=>(f.m.atot?1e15:0)+(calc(f,S.exot).tsat??9e14);
+ const list=S.flights.filter(flt).sort((a,b)=>key(a)-key(b));
+ if(force||!down&&(!inRows||ae.tagName==='BUTTON'||ae.tagName==='INPUT'&&ae.value===ae.defaultValue||ae.tagName==='SELECT'&&now-focused>8000)){const k=inRows&&[ae.closest('tr').dataset.id,ae.dataset.k];
+  const html=list.map(f=>row(f,now)).join('')||'<tr><td colspan="17">Aucun départ. Actualisez ou ajoutez un vol à la main.</td></tr>';
+  if(force||html!==shown){$('rows').innerHTML=shown=html}
+  if(k&&k[1]&&!$('rows').contains(document.activeElement))[...$('rows').querySelectorAll('tr')].find(r=>r.dataset.id===k[0])?.querySelector(`[data-k="${k[1]}"]`)?.focus()}
+ ring(now);
+ const start=Math.floor(now/M)*M;
+ const items=list.filter(f=>!f.m.out&&!f.gone||f.m.atot).map(f=>{const c=calc(f,S.exot);return{f,cat:catOf(f),rwy:f.m.rwy||'?',ct:c.ctot,t:f.m.atot??(f.m.aobt?f.m.aobt+c.exot*M:c.ttot)}}).filter(x=>x.t!=null);
+ const cf=conflicts(items.filter(x=>x.rwy!=='?'),S.gap).filter(x=>x.b.t>=start&&x.a.t<start+60*M),bad=new Set(cf.flatMap(x=>[x.a,x.b]));
+ const lanes=[...new Set(items.map(x=>x.rwy))].sort();
+ $('frise').innerHTML='<div class="lane axis"><div></div>'+[...Array(60)].map((_,i)=>`<div>${i%10?'':hm(start+i*M)}</div>`).join('')+'</div>'+lanes.map(r=>`<div class="lane"><div><b>${r}</b></div>`+[...Array(60)].map((_,i)=>{const h=items.filter(x=>x.rwy===r&&Math.floor((x.t-start)/M)===i);return`<div class="${h.some(x=>bad.has(x))?'bad':''}">${h.map(x=>`<span class="${x.ct?'ct':''}" title="${esc(x.f.cs)} ${x.cat} ${esc(x.f.m.sid)} ${hm(x.t)}">${esc(x.f.cs)}</span>`).join('')}</div>`}).join('')+'</div>').join('');
+ $('conf').innerHTML=cf.map(x=>`<div>${x.a.rwy} : ${esc(x.a.f.cs)} puis ${esc(x.b.f.cs)}, ${x.got} s pour ${x.need} s requis</div>`).join('');
+ stats()}
+function stats(){const F=S.flights,avg=a=>a.length?(a.reduce((x,y)=>x+y,0)/a.length/M).toFixed(1)+' min':'-',pct=(n,d)=>d?Math.round(100*n/d)+' % ('+n+'/'+d+')':'-';
+ const ct=F.filter(f=>f.m.ctot&&f.m.atot),ts=F.filter(f=>f.m.asat&&f.tsatRef),codes={};F.forEach(f=>f.m.code&&(codes[f.m.code]=(codes[f.m.code]||0)+1));
+ const top=Object.entries(codes).sort((a,b)=>b[1]-a[1])[0];
+ $('stats').innerHTML=[['Départs traités',F.filter(f=>f.m.atot).length],['CTOT tenus (objectif 90 %)',pct(ct.filter(f=>f.m.atot>=f.m.ctot-5*M&&f.m.atot<=f.m.ctot+10*M).length,ct.length)],['TSAT ± 5 min (objectif 85 %)',pct(ts.filter(f=>Math.abs(f.m.asat-f.tsatRef)<=5*M).length,ts.length)],['Retard moyen (objectif < 10)',avg(F.filter(f=>f.m.aobt&&calc(f,S.exot).eobt).map(f=>f.m.aobt-calc(f,S.exot).eobt))],['Roulage réel moyen',avg(F.filter(f=>f.m.aobt&&f.m.atot).map(f=>f.m.atot-f.m.aobt))],['Cause de retard principale',top?CODES[top[0]]:'-']].map(([l,v])=>`<div title="CTOT : créneau de décollage. TSAT : heure prévue de mise en route. Objectifs personnels de la fiche">${l}<b>${v}</b></div>`).join('')}
+let stands=[];try{stands=JSON.parse(localStorage.getItem(KEY+'-stands'))||[]}catch{}
+const fetchT=(u,o)=>Promise.race([fetch(u,o),new Promise((_,no)=>setTimeout(()=>no(Error('délai dépassé')),30000))]);
+async function loadStands(){if(stands.length)return;
+ const q='[out:json][timeout:25];area["icao"="LFPG"]->.a;(node["aeroway"="parking_position"](area.a);way["aeroway"="parking_position"](area.a););out geom;';
+ try{const r=await fetchT('https://overpass-api.de/api/interpreter?data='+encodeURIComponent(q),{});if(!r.ok)throw Error('HTTP '+r.status);
+  stands=standsFrom(await r.json());if(!stands.length)throw Error('aucun poste reçu');
+  try{localStorage.setItem(KEY+'-stands',JSON.stringify(stands))}catch{}
+  gates(S.flights,stands);save();render()}
+ catch(e){showErr(`Postes OpenStreetMap indisponibles (${e.message}). Saisissez-les à la main ; nouvel essai à la prochaine actualisation.`)}}
+let raw=null,audio=null,metarAt=0,met='';const rung=new Set();
+function beep(n){if(!audio)return;for(let i=0;i<n;i++){const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime+i*.25;o.frequency.value=n>1?880:620;g.gain.value=.15;o.connect(g).connect(audio.destination);o.start(t);o.stop(t+.15)}}
+function ring(now){if(!audio)return;let n=0;for(const f of S.flights){if(f.m.out||f.gone||f.m.atot)continue;const c=calc(f,S.exot),a=alertOf(c,f,now);
+ for(const[on,key,k]of[[a==='near','n'+c.tsat,1],[a==='late','l'+c.tsat,2],[c.bad,'c'+c.ctot,3]])if(on&&!rung.has(f.id+key)){rung.add(f.id+key);n=Math.max(n,k)}}if(n)beep(n)}
+$('sound').onclick=()=>{if(audio){audio.close();audio=null}else{audio=new AudioContext();rung.clear();beep(1)}$('sound').textContent=audio?'Son : activé':'Son : coupé'};
+async function metar(){if(!S.atis&&Date.now()-metarAt>3e5){metarAt=Date.now();try{const r=await fetchT('https://metar.vatsim.net/LFPG',{});if(r.ok)met=(await r.text()).trim()}catch{}}wx()}
+function wx(){const a=S.atis||(met?{...parseWx(met),rev:'',src:'METAR réel (VATSIM)',text:met}:null);
+ $('wx').innerHTML=a?`<span title="${esc(a.text)}">${esc(a.src)} ${a.rev?'info '+esc(a.rev):''} · QNH <b>${esc(a.qnh||'?')}</b> · vent ${esc(a.wind||'?')}</span>${a.config&&a.config!==S.config?`<button id="apply">Passer en config ${a.config==='O'?'Ouest':'Est'} (suggérée par le vent)</button>`:''}`:'ATIS et METAR indisponibles';
+ if($('apply'))$('apply').onclick=()=>{S.config=$('config').value=a.config;commit();wx()}}
+$('diag').onclick=()=>{if(!raw){$('report').hidden=false;$('report').textContent='Aucune donnée reçue : actualisez d’abord. Si l’erreur persiste, notez le message affiché en haut.';return}
+ const P=raw.clients?.pilots||[],L=P.filter(p=>p.flightPlan?.departureId==='LFPG'),A=(raw.clients?.atcs||[]).filter(a=>a.callsign?.startsWith('LFPG'));
+ const get=(o,k)=>k.split('.').reduce((x,y)=>x?.[y],o),keys=['id','callsign','flightPlan.departureId','flightPlan.arrivalId','flightPlan.departureTime','flightPlan.route','flightPlan.aircraft.icaoCode','flightPlan.aircraft.wakeTurbulence','lastTrack.onGround','lastTrack.latitude','lastTrack.longitude','lastTrack.groundSpeed','lastTrack.transponder','lastTrack.timestamp'];
+ const txt=[`Pilotes : ${P.length}, départs LFPG : ${L.length}, ATC LFPG : ${A.length}`,...keys.map(k=>`${k} : ${L.filter(p=>get(p,k)!=null).length}/${L.length}`),`ATIS lisible : ${atisFrom(raw)?'oui':'non'}`,`Postes OSM : ${stands.length}`].join('\n');
+ $('report').hidden=false;$('report').textContent=txt;
+ const clean=x=>{const{userId,user,...y}=x;return y},a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({rapport:txt,pilote:L.slice(0,2).map(clean),atc:A.slice(0,2).map(clean)},null,1)]));a.download='diagnostic-ivao.json';a.click()};
+function strips(){$('strips').innerHTML=S.flights.filter(f=>!f.m.atot&&!f.m.out&&!f.gone).sort((a,b)=>calc(a,S.exot).tsat-calc(b,S.exot).tsat).map(f=>{const c=calc(f,S.exot);
+ return`<div class="strip"><div><b>${esc(f.cs)}</b><span>${esc(f.type)} / ${esc(catOf(f))}</span><span>Poste ${esc(f.m.stand??f.gate??'____')}</span><span>${esc(f.m.rwy||'___')} / ${esc(f.m.sid||'_____')}</span><span>Squawk ${esc(f.squawk||'____')}</span><span>${esc(f.dest)}</span></div>
+<div>${[['EOBT',c.eobt],['TOBT',c.tobt],['TSAT',c.tsat],['CTOT',c.ctot],['TTOT',c.ttot]].map(([l,v])=>`<span>${l} ${hm(v)||'____'}</span>`).join('')}<span>EXOT ${c.exot}</span></div>
+<div>☐ Clairance ☐ Prêt ☐ Repoussage ☐ Roulage ☐ Transfert TWR</div><div>Note : ${esc(f.m.note)}</div></div>`}).join('')||'<p>Aucun strip à imprimer.</p>'}
+addEventListener('beforeprint',strips);$('print').onclick=()=>{strips();print()};
+async function poll(){if(Date.now()-S.last<15000)return;S.last=Date.now();save();
+ try{const r=await fetchT(URLS[S.src],{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);
+  const json=await r.json();merge(S.flights,json,Date.now());S.raw=null;raw=json;S.flights=S.flights.filter(f=>!S.deleted.includes(f.apiId));gates(S.flights,stands);showErr('');S.atis=atisFrom(json);metar();loadStands();$('net').textContent='Données reçues à '+hm(Date.now())+' Z';save();render()}
+ catch(e){$('net').textContent='Flux indisponible';showErr(`Échec de l’appel (${e.message}). Causes possibles : réseau coupé, blocage CORS, ou ${S.src==='proxy'?'proxy non lancé':'API indisponible'}. Essayez le proxy local (en bas de page). La saisie manuelle reste disponible.`)}}
+const find=el=>S.flights.find(f=>f.id===el.closest('tr').dataset.id);
+const commit=()=>{save();render(true)};
+$('rows').addEventListener('change',e=>{const k=e.target.dataset.k,f=find(e.target),v=e.target.value.trim();let val=v;
+ if(['eobt','tobt','ctot','asrt','asat','aobt','atot'].includes(k)){val=v?parseT(v,Date.now()):null;if(v&&val==null){e.target.classList.add('bad');return}}
+ if(k==='exot'){val=v===''?null:Number(v);if(val!=null&&!(val>=0&&val<=90)){e.target.classList.add('bad');return}}
+ if(val===''||val==null)delete f.m[k];else f.m[k]=val;
+ if(k==='asat')f.tsatRef=val?calc(f,S.exot).tsat:null;
+ if(e.target.tagName==='SELECT')e.target.blur();save();setTimeout(later)});
+$('rows').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const f=find(b),k=b.dataset.stamp;
+ const ok=b.dataset.accept,no=b.dataset.reject;
+ if(ok)f.m[ok]=f.prop[ok];else if(no)f.prop[no]=-1;
+ else if(k){f.m[k]=Date.now();if(k==='asat')f.tsatRef=calc(f,S.exot).tsat}
+ else if('out'in b.dataset){f.m.out=!f.m.out;if(f.m.out&&!f.m.code)f.m.code='P'}
+ else if('del'in b.dataset){if(delId!==f.id){delId=f.id;return render(true)}if(f.apiId)S.deleted.push(f.apiId);if(S.share)S.share.removed.push(f.id);store('readwrite').then(s=>s.delete(f.id)).catch(()=>{});S.flights=S.flights.filter(x=>x!==f)}
+ b.blur();commit()});
+$('add').onclick=()=>{const cs=$('nCs').value.trim().toUpperCase(),t=$('nEobt').value,eobt=parseT(t,Date.now());if(!cs||t&&eobt==null)return showErr('Indiquez un indicatif, et une EOBT au format HHMM.');
+ showErr('');S.flights.push({id:'m'+Date.now(),cs,type:$('nType').value.trim().toUpperCase(),dest:$('nDest').value.trim().toUpperCase(),route:'',squawk:'',eobt,m:{}});['nCs','nType','nDest','nEobt'].forEach(i=>$(i).value='');commit()};
+for(const k of['exot','gap','config','src']){$(k).value=S[k];$(k).onchange=()=>{S[k]=k==='exot'||k==='gap'?Math.max(0,+$(k).value||0):$(k).value;commit();if(k==='src')poll()}}
+$('filter').onchange=()=>render(true);$('refresh').onclick=poll;
+const theme=()=>document.documentElement.dataset.theme=S.dark?'dark':'light';$('dark').onclick=()=>{S.dark=!S.dark;theme();save()};
+$('reset').onclick=()=>$('confirm').hidden=false;$('no').onclick=()=>$('confirm').hidden=true;$('yes').onclick=()=>{leave();S.flights=[];S.deleted=[];$('confirm').hidden=true;commit()};
+const csv=(list,name)=>{const q=v=>{v=String(v??'');if(/^[=+\-@]/.test(v))v="'"+v;return'"'+v.replace(/"/g,'""')+'"'},d=t=>t?new Date(t).toISOString().slice(0,16)+'Z':'';
+ const out=[['Indicatif','Type','Cat','Dest','Poste','Piste','SID','Squawk','EOBT','TOBT','CTOT','EXOT','TSAT','TTOT','ASRT','ASAT','AOBT','ATOT','Statut','Code','Note','Route'],...list.map(f=>{const c=calc(f,f.exotDef??S.exot),m=f.m;return[f.cs,f.type,catOf(f),f.dest,m.stand??f.gate,m.rwy,m.sid,f.squawk,d(c.eobt),d(c.tobt),d(c.ctot),c.exot,d(c.tsat),d(c.ttot),d(m.asrt),d(m.asat),d(m.aobt),d(m.atot),status(f),m.code,m.note,f.route]})];
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+out.map(r=>r.map(q).join(';')).join('\r\n')],{type:'text/csv'}));a.download=name;a.click()};
+$('csv').onclick=()=>csv(S.flights,'departs-lfpg.csv');
+$('hist').onclick=async()=>{try{const q=(await store('readonly')).getAll();q.onsuccess=()=>csv(q.result,'historique-lfpg.csv')}catch{showErr('Base locale indisponible dans ce navigateur.')}};
+$('wipe').onclick=async()=>{if($('wipe').textContent!=='Confirmer l’effacement'){$('wipe').textContent='Confirmer l’effacement';setTimeout(()=>$('wipe').textContent='Effacer l’historique',4000);return}
+ try{(await store('readwrite')).clear();$('wipe').textContent='Historique effacé'}catch{showErr('Effacement impossible.')}};
+// Sessions partagées : échange des seules modifications toutes les 3 s
+async function rpc(fn,body){const h={apikey:SUPA.key,'Content-Type':'application/json'};if(SUPA.key.startsWith('eyJ'))h.Authorization='Bearer '+SUPA.key;
+ const r=await fetchT(SUPA.url+'/rest/v1/rpc/'+fn,{method:'POST',headers:h,body:JSON.stringify(body)}),j=await r.json();if(!r.ok)throw Error(j.message||'HTTP '+r.status);return j}
+const fields=f=>clean({...f.m,tsatRef:f.tsatRef},RULES),cfg=()=>({exot:S.exot,gap:S.gap,config:S.config});
+let syncing=false;
+async function sync(){const sh=S.share;if(!sh||syncing)return;syncing=true;
+ try{const sent={},changes=[];
+  if(sh.joined){for(const f of S.flights){sent[f.id]=fields(f);const d=diff(sent[f.id],sh.ref[f.id]||{});if(!sh.ref[f.id]||Object.keys(d).length)changes.push({id:f.id,base:clean(f,BASE),m:d})}
+   sent._cfg=cfg();const d=diff(sent._cfg,sh.ref._cfg||{});if(Object.keys(d).length)changes.push({id:'_cfg',m:d});
+   for(const id of sh.removed)changes.push({id,del:true})}
+  const n=sh.removed.length,res=await rpc('sync',{p_code:sh.code,p_changes:changes.slice(0,500),p_since:sh.rev});
+  if(S.share!==sh)return;
+  for(const{id,data}of res.rows){const server=clean(data.m,RULES);
+   if(data.del){const f=S.flights.find(x=>x.id===id);if(f?.apiId)S.deleted.push(f.apiId);S.flights=S.flights.filter(x=>x.id!==id);delete sh.ref[id];continue}
+   let f=id==='_cfg'?null:S.flights.find(x=>x.id===id);
+   // saisies faites pendant l'échange : conservées, envoyées au tour suivant
+   const pending=sent[id]?diff(id==='_cfg'?cfg():f?fields(f):{},sent[id]):{};
+   const v={...server};for(const[k,x]of Object.entries(pending))x===null?delete v[k]:v[k]=x;
+   sh.ref[id]=server;
+   if(id==='_cfg'){Object.assign(S,v);for(const k of['exot','gap','config'])if(document.activeElement!==$(k))$(k).value=S[k];continue}
+   if(!f){const b=clean(data.base,BASE);if(!b.cs||sh.removed.includes(id))continue;f={type:'',dest:'',route:'',squawk:'',...b,id,m:{}};S.flights.push(f)}
+   const{tsatRef,...m}=v;f.m=m;f.tsatRef=tsatRef}
+  sh.removed.splice(0,n);sh.rev=res.rev;sh.joined=true;save();if(res.rows.length)render();
+  $('sInfo').textContent=`Session ${sh.code} · synchronisée à ${new Date().toISOString().slice(11,19)} Z`}
+ catch(e){$('sInfo').textContent=`Session ${sh.code} : synchronisation impossible (${e.message})`}
+ finally{syncing=false}}
+function shareUI(){$('sLeave').hidden=!S.share;for(const i of['sNew','sJoin','sCode'])$(i).hidden=!!S.share;$('sInfo').textContent=S.share?'Session '+S.share.code:'Mode local'}
+function enter(code,joined){S.share={code,rev:0,ref:{},removed:[],joined};save();shareUI();sync()}
+function leave(){S.share=null;save();shareUI()}
+const ready=()=>SUPA.url&&SUPA.key||($('sInfo').textContent='Sessions non configurées : voir le README',false);
+$('sNew').onclick=async()=>{if(!ready())return;try{enter(await rpc('create_session',{}),true)}catch(e){$('sInfo').textContent='Création impossible : '+e.message}};
+$('sJoin').onclick=()=>{const c=$('sCode').value.trim().toUpperCase();if(!ready())return;if(!/^[0-9A-F]{16}$/.test(c))return $('sInfo').textContent='Code invalide (16 caractères)';enter(c,false)};
+$('sLeave').onclick=leave;shareUI();setInterval(sync,3000);
+theme();render(true);wx();poll();setInterval(poll,1000);setInterval(()=>render(),1000);
+</script></body></html>
