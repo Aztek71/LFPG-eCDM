@@ -1,4 +1,4 @@
-# LFPG Sol : gestion des départs sur IVAO
+# LFPG eCDM : gestion des départs sur IVAO
 
 Application web pour gérer les départs depuis la position Sol de Paris Charles-de-Gaulle (LFPG) sur le réseau IVAO. Un seul fichier HTML, sans installation ni compilation.
 
