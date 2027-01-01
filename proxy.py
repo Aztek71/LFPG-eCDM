@@ -7,7 +7,7 @@ class H(BaseHTTPRequestHandler):
         try:
             if time.time() - cache[0] >= 15:
                 cache[0] = time.time()
-                req = urllib.request.Request(URL, headers={"User-Agent": "lfpg-sol"})
+                req = urllib.request.Request(URL, headers={"User-Agent": "lfpg-ecdm"})
                 cache[1] = urllib.request.urlopen(req, timeout=10).read()
             code = 200 if cache[1] else 502
         except Exception as e:
