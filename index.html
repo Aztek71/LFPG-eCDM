@@ -1,4 +1,4 @@
-<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LFPG Sol : départs IVAO</title>
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LFPG eCDM : départs IVAO</title>
 <style>
 :root{--bg:#dfe5e8;--card:#fff;--ink:#14232d;--mut:#566975;--line:#b9c6cd;--acc:#005f86;--ok:#cdeccf;--warn:#ffe39a;--bad:#ffc4bd;color-scheme:light}
 :root[data-theme=dark]{--bg:#0e181f;--card:#17252e;--ink:#e3edf1;--mut:#93a9b4;--line:#304450;--acc:#63c3ea;--ok:#1d4a2c;--warn:#5c4a10;--bad:#69251f;color-scheme:dark}
@@ -18,7 +18,7 @@ pre{white-space:pre-wrap}#strips{display:none}
 .strip{border:1.5px solid #000;padding:6px;margin-bottom:6px;break-inside:avoid;font-size:12px}.strip div{display:flex;gap:14px;flex-wrap:wrap;margin:3px 0}.strip b{font-size:17px}}
 #stats{display:flex;flex-wrap:wrap;gap:18px}#stats b{display:block;font-size:22px}
 </style></head><body>
-<header><h1>LFPG Sol : départs</h1><span id="net"></span><span id="clock"></span><button id="dark">Mode sombre</button></header>
+<header><h1>LFPG eCDM : départs</h1><span id="net"></span><span id="clock"></span><button id="dark">Mode sombre</button></header>
 <div id="err" hidden></div>
 <div class="bar"><b>Session partagée</b><button id="sNew">Créer une session</button><input id="sCode" placeholder="Code de session" size="20" maxlength="16"><button id="sJoin">Rejoindre</button><button id="sLeave" hidden>Quitter</button><span id="sInfo">Mode local</span></div>
 <div class="bar">
@@ -43,7 +43,7 @@ class H(BaseHTTPRequestHandler):
         try:
             if time.time() - cache[0] >= 15:
                 cache[0] = time.time()
-                req = urllib.request.Request(URL, headers={"User-Agent": "lfpg-sol"})
+                req = urllib.request.Request(URL, headers={"User-Agent": "lfpg-ecdm"})
                 cache[1] = urllib.request.urlopen(req, timeout=10).read()
             code = 200 if cache[1] else 502
         except Exception as e:
@@ -108,12 +108,12 @@ function merge(flights,json,now){const list=json?.clients?.pilots;if(!Array.isAr
 </script>
 <script>
 // À remplir pour activer les sessions (Supabase > Project Settings > API). Clé publique uniquement.
-const SUPA={url:'',key:'sb_publishable_4V72p00BMvWtoBQ-7g_Fmw_XDajwgf-'};
-const $=i=>document.getElementById(i),KEY='lfpg-sol-v1',URLS={direct:'https://api.ivao.aero/v2/tracker/whazzup',proxy:'http://localhost:8777/whazzup'};
+const SUPA={url:'https://zwcistjynxmqlqpaxjvh.supabase.co',key:'sb_publishable_4V72p00BMvWtoBQ-7g_Fmw_XDajwgf-'};
+const $=i=>document.getElementById(i),KEY='lfpg-ecdm-v1',URLS={direct:'https://api.ivao.aero/v2/tracker/whazzup',proxy:'http://localhost:8777/whazzup'};
 let S={flights:[],deleted:[],exot:15,gap:60,config:'O',src:'direct',dark:false,last:0};
 try{Object.assign(S,JSON.parse(localStorage.getItem(KEY))||{})}catch{}
 // Historique durable (IndexedDB) : conservé après remise à zéro
-const db=new Promise((ok,no)=>{const q=indexedDB.open('lfpg-sol',1);q.onupgradeneeded=()=>q.result.createObjectStore('vols',{keyPath:'id'});q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});db.catch(()=>{});
+const db=new Promise((ok,no)=>{const q=indexedDB.open('lfpg-ecdm',1);q.onupgradeneeded=()=>q.result.createObjectStore('vols',{keyPath:'id'});q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});db.catch(()=>{});
 const store=async mode=>(await db).transaction('vols',mode).objectStore('vols');
 async function archive(){try{const s=await store('readwrite');S.flights.forEach(f=>s.put({...f,exotDef:S.exot}))}catch{}}
 const save=()=>{archive();try{localStorage.setItem(KEY,JSON.stringify(S))}catch{showErr('Sauvegarde locale impossible dans ce navigateur.')}};
